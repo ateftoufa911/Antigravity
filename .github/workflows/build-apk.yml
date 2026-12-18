@@ -1,0 +1,77 @@
+name: Build and Publish Antigravity APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release-key.jks
+          else
+            keytool -genkeypair -v \
+              -keystore app/release-key.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias antigravity \
+              -storepass antigravity123 \
+              -keypass antigravity123 \
+              -dname "CN=Antigravity, OU=Mobile, O=Antigravity, L=Local, ST=Local, C=US"
+          fi
+
+      - name: Build Debug and Release APKs
+        env:
+          SIGNING_STORE_FILE: release-key.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'antigravity123' }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'antigravity' }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'antigravity123' }}
+        run: |
+          gradle assembleDebug assembleRelease --no-daemon
+
+      - name: Package APKs
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Antigravity-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/Antigravity-release.apk
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Antigravity-APKs
+          path: dist/*.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: Antigravity ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            dist/Antigravity-release.apk
+            dist/Antigravity-debug.apk
